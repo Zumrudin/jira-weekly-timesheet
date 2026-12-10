@@ -1,5 +1,6 @@
 <Module>
-  <ModulePrefs title="Списания за неделю" description="Рабочее время выбранного сотрудника по дням недели" author="Internal">
+  <ModulePrefs title="Списания за неделю" directory_title="Списания за неделю" description="Рабочее время выбранного сотрудника по дням недели" author="Internal">
+    <Optional feature="gadget-directory"><Param name="categories">JIRA</Param></Optional>
     <Require feature="dynamic-height"/><Require feature="setprefs"/><Optional feature="auth-refresh"/>
   </ModulePrefs>
   <UserPref name="employee" datatype="hidden" default_value=""/>
