@@ -1,0 +1,4 @@
+<atlassian-plugin key="local.jira.weekly-timesheet" name="Weekly Timesheet" plugins-version="2">
+  <plugin-info><description>Списания сотрудника за неделю</description><version>0.1.0</version><vendor name="Internal"/></plugin-info>
+  <gadget key="weekly-timesheet" name="Списания за неделю" location="weekly.xml"/>
+</atlassian-plugin>

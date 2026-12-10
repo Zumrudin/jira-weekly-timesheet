@@ -1,0 +1,7 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-SymbolicName: local.jira.weekly-timesheet
+Atlassian-Plugin-Key: local.jira.weekly-timesheet
+Bundle-Version: 0.1.0
+Bundle-Name: Weekly Timesheet
+
