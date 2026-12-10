@@ -5,7 +5,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 root = Path(__file__).resolve().parent
 resources = root / "resources"
 descriptor = ElementTree.parse(resources / "atlassian-plugin.xml")
-ElementTree.parse(resources / descriptor.find("gadget").attrib["location"])
+for asset in descriptor.findall("web-resource/resource"):
+    if not (resources / asset.attrib["location"]).is_file():
+        raise FileNotFoundError(asset.attrib["location"])
 version = descriptor.findtext("plugin-info/version")
 artifact = root / "dist" / f"weekly-timesheet-{version}.jar"
 artifact.parent.mkdir(exist_ok=True)
