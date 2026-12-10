@@ -13,3 +13,9 @@
 .wt-form label { display: grid; grid-template-columns: minmax(7em, 1fr) 2fr; align-items: center; gap: 8px; }
 .wt-form input, .wt-form select { min-width: 0; padding: 4px; }
 .wt-form button { justify-self: end; }
+.wt-day, .wt-dismiss { background: transparent; border: 0; color: #0052cc; cursor: pointer; font: inherit; padding: 0; }
+.wt-day { white-space: nowrap; }
+.wt-day:hover, .wt-day:focus { text-decoration: underline; }
+.wt-breakdown { position: fixed; z-index: 3000; box-sizing: border-box; max-width: 95vw; max-height: 45vh; overflow: auto; padding: 6px 30px 6px 10px; background: white; color: #172b4d; border: 1px solid #b3bac5; border-radius: 4px; box-shadow: 0 2px 6px #091e4240; font-size: 13px; line-height: 1.65; }
+.wt-breakdown div { white-space: nowrap; }
+.wt-dismiss { position: absolute; top: 3px; right: 7px; font-size: 18px; }

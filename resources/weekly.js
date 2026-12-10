@@ -142,6 +142,84 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           for (let d = start; d < end; d = shifted(d, 1)) dates.push(iso(d));
           return {start, end, dates};
         }
+        const popup = document.createElement('div');
+        popup.className = 'wt-breakdown';
+        popup.hidden = true;
+        popup.setAttribute('role','group');
+        root.append(popup);
+        let activeButton, closeTimer;
+        function closeBreakdown() {
+          clearTimeout(closeTimer);
+          popup.hidden = true;
+          if (activeButton) activeButton.setAttribute('aria-expanded','false');
+          activeButton = null;
+        }
+        function scheduleClose() {
+          clearTimeout(closeTimer);
+          closeTimer = setTimeout(() => {
+            if (!popup.matches(':hover') && !popup.contains(document.activeElement)) closeBreakdown();
+          }, 240);
+        }
+        popup.onmouseenter = () => clearTimeout(closeTimer);
+        popup.onmouseleave = scheduleClose;
+        popup.onfocusout = event => {
+          if (!popup.contains(event.relatedTarget)) closeBreakdown();
+        };
+        popup.onkeydown = event => {
+          if (event.key === 'Escape' && activeButton) {
+            activeButton.focus();
+            closeBreakdown();
+          }
+        };
+        root.querySelector('.wt-scroll').addEventListener('scroll',closeBreakdown);
+        function addDayButton(cell, issues, total, label) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'wt-day';
+          button.textContent = duration(total);
+          button.setAttribute('aria-label',label+' · '+duration(total)+' · Задачи');
+          button.setAttribute('aria-expanded','false');
+          cell.append(button);
+          function open() {
+            clearTimeout(closeTimer);
+            if (activeButton === button) return;
+            closeBreakdown();
+            activeButton = button;
+            button.setAttribute('aria-expanded','true');
+            popup.replaceChildren();
+            popup.setAttribute('aria-label',label);
+            for (const [key,issue] of issues) {
+              const line = document.createElement('div');
+              const link = document.createElement('a');
+              link.href = contextPath()+'/browse/'+encodeURIComponent(key);
+              link.textContent = key;
+              link.title = issue.summary;
+              line.append(link,' · '+duration(issue.seconds));
+              popup.append(line);
+            }
+            const close = document.createElement('button');
+            close.type = 'button';
+            close.className = 'wt-dismiss';
+            close.setAttribute('aria-label','Закрыть детализацию');
+            close.textContent = '×';
+            close.onclick = () => { button.focus(); closeBreakdown(); };
+            popup.append(close);
+            popup.hidden = false;
+            const rect = button.getBoundingClientRect();
+            const top = rect.bottom + popup.offsetHeight <= window.innerHeight ?
+              rect.bottom : Math.max(0,rect.top-popup.offsetHeight);
+            popup.style.top = top+'px';
+            popup.style.left = Math.max(0,Math.min(rect.left,window.innerWidth-popup.offsetWidth))+'px';
+          }
+          cell.onmouseenter = open;
+          cell.onmouseleave = scheduleClose;
+          button.onfocus = open;
+          button.onblur = event => { if (!popup.contains(event.relatedTarget)) scheduleClose(); };
+          button.onclick = () => { open(); popup.querySelector('a').focus(); };
+          button.onkeydown = event => {
+            if (event.key === 'Escape') closeBreakdown();
+          };
+        }
         function showReport(people, dates) {
           const header = table.tHead.insertRow(), footer = table.tFoot.insertRow();
           heading(header, 'ФИО сотрудника', 'col');
@@ -166,17 +244,10 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
               const cell = row.insertCell();
               const issues = person.days.get(date);
               if (!issues) { cell.textContent = '—'; continue; }
-              for (const [key,issue] of issues) {
-                const link = document.createElement('a');
-                link.href = contextPath()+'/browse/'+encodeURIComponent(key);
-                link.textContent = key;
-                link.title = issue.summary;
-                const line = document.createElement('div');
-                line.append(link,' · '+duration(issue.seconds));
-                cell.append(line);
-                sum += issue.seconds;
-                totals.set(date, totals.get(date) + issue.seconds);
-              }
+              const total = [...issues.values()].reduce((seconds, issue) => seconds + issue.seconds, 0);
+              sum += total;
+              totals.set(date, totals.get(date) + total);
+              addDayButton(cell, issues, total, person.name+' · '+date);
             }
             row.insertCell().textContent = duration(sum);
           }
@@ -186,6 +257,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
         }
         async function render() {
           const id = ++generation;
+          closeBreakdown();
           table.hidden = true;
           for (const section of [table.tHead, table.tBodies[0], table.tFoot]) section.replaceChildren();
           statusLine.textContent = 'Загрузка…';
