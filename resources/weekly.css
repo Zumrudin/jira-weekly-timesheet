@@ -1,0 +1,9 @@
+.wt-scroll { max-width: 100%; overflow-x: auto; }
+.wt-report { border-collapse: collapse; width: 100%; color: #172b4d; font-size: 13px; }
+.wt-report th, .wt-report td { padding: 6px 8px; border: 1px solid #dfe1e6; text-align: left; vertical-align: top; }
+.wt-report thead { background: #f4f5f7; }
+.wt-report thead small { display: block; font-weight: normal; }
+.wt-report tbody th { min-width: 8em; }
+.wt-report td div { white-space: nowrap; line-height: 1.65; }
+.wt-report td:last-child, .wt-report tfoot { white-space: nowrap; font-weight: bold; }
+.wt-report tfoot { background: #deebff; }

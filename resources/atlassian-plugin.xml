@@ -1,8 +1,9 @@
 <atlassian-plugin key="local.jira.weekly-timesheet" name="Weekly Timesheet" plugins-version="2">
-  <plugin-info><description>Списания сотрудника за неделю</description><version>0.2.1</version><vendor name="Internal"/></plugin-info>
+  <plugin-info><description>Списания сотрудника за неделю</description><version>0.3.0</version><vendor name="Internal"/></plugin-info>
   <web-resource key="weekly-resources" name="Weekly Timesheet JavaScript">
     <dependency>com.atlassian.plugins.atlassian-plugins-webresource-plugin:context-path</dependency>
     <resource type="download" name="weekly.js" location="weekly.js"/>
+    <resource type="download" name="weekly.css" location="weekly.css"/>
     <context>atl.dashboard</context>
   </web-resource>
   <dashboard-item key="weekly-timesheet" name="Списания за неделю" configurable="true">
