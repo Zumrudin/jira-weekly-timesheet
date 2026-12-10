@@ -7,3 +7,9 @@
 .wt-report td div { white-space: nowrap; line-height: 1.65; }
 .wt-report td:last-child, .wt-report tfoot { white-space: nowrap; font-weight: bold; }
 .wt-report tfoot { background: #deebff; }
+.wt-settings { margin-bottom: 8px; }
+.wt-settings summary { cursor: pointer; color: #0052cc; }
+.wt-form { display: grid; gap: 6px; padding: 8px 0; }
+.wt-form label { display: grid; grid-template-columns: minmax(7em, 1fr) 2fr; align-items: center; gap: 8px; }
+.wt-form input, .wt-form select { min-width: 0; padding: 4px; }
+.wt-form button { justify-self: end; }

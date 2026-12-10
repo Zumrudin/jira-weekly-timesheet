@@ -6,15 +6,39 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
     WeeklyTimesheet.prototype.render = function (context, preferences = {}) {
         const API = this.API;
         const root = context.jquery ? context[0] : context;
-        root.innerHTML = `<form><label>Логин Jira <input class="wt-login" required></label><button>Показать</button></form>
-<nav><button class="wt-prev" aria-label="Предыдущая неделя">←</button><button class="wt-today">Текущая неделя</button><button class="wt-next" aria-label="Следующая неделя">→</button></nav>
+        root.innerHTML = `<details class="wt-settings"><summary>Настройки отчёта</summary>
+<form class="wt-form">
+<label>Заголовок <input name="title"></label>
+<label>Количество периодов <input name="count" type="number" min="1" step="1" required></label>
+<label>Период <select name="unit"><option value="week">Неделя</option><option value="month">Месяц</option></select></label>
+<label>Первый день недели <select name="firstDay"></select></label>
+<label>Логины сотрудников <input name="employee" placeholder="ivanov, petrova"></label>
+<label>Группы Jira <input name="groups" placeholder="Названия через запятую"></label>
+<label>Исключить группы <input name="excluded" placeholder="Названия через запятую"></label>
+<label>Проекты <input name="projects" placeholder="Ключи через запятую"></label>
+<label>Проектная роль <input name="role" placeholder="Название роли в выбранных проектах"></label>
+<label>Сохранённый фильтр <input name="filter" placeholder="ID или название"></label>
+<button>Сохранить</button></form></details>
+<nav><button class="wt-prev" aria-label="Предыдущий период">←</button><button class="wt-today">Текущий период</button><button class="wt-next" aria-label="Следующий период">→</button></nav>
 <p class="wt-status" role="status"></p><div class="wt-scroll"><table class="wt-report" aria-label="Списания по дням" hidden><thead></thead><tbody></tbody><tfoot></tfoot></table></div>`;
-        const login = root.querySelector('.wt-login');
+        const details = root.querySelector('details');
+        const form = root.querySelector('form');
         const statusLine = root.querySelector('.wt-status');
         const table = root.querySelector('.wt-report');
-        let offset = 0, generation = 0, employee = preferences.employee || '';
-        login.value = employee;
-        root.querySelector('form').hidden = !API.isEditable();
+        const labels = ['Вс','Пн','Вт','Ср','Чт','Пт','Сб'];
+        labels.forEach((text, i) => form.elements.firstDay.add(new Option(text, i)));
+        const defaults = {title:'Списания за неделю', count:'1', unit:'week', firstDay:'1',
+          employee:'', groups:'', excluded:'', projects:'', role:'', filter:''};
+        const config = {};
+        for (const [key, fallback] of Object.entries(defaults)) {
+          config[key] = preferences[key] || fallback;
+          form.elements[key].value = config[key];
+        }
+        details.hidden = !API.isEditable();
+        details.open = API.isEditable() && (!preferences.isConfigured || this.editing);
+        details.ontoggle = () => API.resize();
+        let offset = 0, generation = 0;
+        const split = value => [...new Set(value.split(',').map(s => s.trim()).filter(Boolean))];
         function shifted(day, count) {
           const result = new Date(day);
           result.setDate(result.getDate() + count);
@@ -29,6 +53,47 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           const response = await fetch(url, {credentials:'same-origin', headers:{Accept:'application/json'}});
           if (!response.ok) throw Error('Jira вернула HTTP ' + response.status);
           return response.json();
+        }
+        function suggestions(field, multiple, lookup) {
+          const input = form.elements[field];
+          const list = document.createElement('datalist');
+          list.id = 'wt-'+API.getGadgetId()+'-'+field;
+          input.setAttribute('list',list.id);
+          form.append(list);
+          let timer, revision = 0;
+          function update() {
+            const token = ++revision;
+            clearTimeout(timer);
+            timer = setTimeout(async () => {
+              const parts = multiple ? input.value.split(',') : [input.value];
+              const query = parts.pop().trim();
+              const prefix = parts.length ? parts.join(',')+', ' : '';
+              try {
+                const choices = await lookup(query);
+                if (token !== revision) return;
+                list.replaceChildren(...choices.map(([value,label]) => new Option(label,prefix+value)));
+              } catch {
+                if (token === revision) list.replaceChildren();
+              }
+            },200);
+          }
+          input.addEventListener('focus',update);
+          input.addEventListener('input',update);
+        }
+        if (API.isEditable()) {
+          const groupChoices = async query => (await api('groups/picker',{query})).groups.map(g=>[g.name,g.name]);
+          suggestions('groups',true,groupChoices);
+          suggestions('excluded',true,groupChoices);
+          suggestions('employee',true,async query => query ?
+            (await api('user/picker',{query})).users.map(u=>[u.name,u.displayName]) : []);
+          suggestions('filter',false,async () => (await api('filter/favourite')).map(f=>[String(f.id),f.name]));
+          suggestions('projects',true,async () => (await api('project')).map(p=>[p.key,p.name]));
+          suggestions('role',false,async () => {
+            const first = split(form.elements.projects.value)[0];
+            if (!first) return [];
+            const roles = await api('project/'+encodeURIComponent(first)+'/role');
+            return Object.keys(roles).map(name=>[name,name]);
+          });
         }
         async function pages(path, params, field, id, consume) {
           let index = 0;
@@ -59,78 +124,156 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           row.append(cell);
           return cell;
         }
-        function showWeek(name, dates, days) {
-          const header = table.tHead.insertRow();
-          const person = table.tBodies[0].insertRow();
-          const footer = table.tFoot.insertRow();
+        function reportDates() {
+          const now = new Date();
+          const count = Number(config.count);
+          let start, end;
+          if (config.unit === 'month') {
+            start = new Date(now.getFullYear(), now.getMonth() + (offset - 1) * count + 1, 1);
+            end = new Date(start.getFullYear(), start.getMonth() + count, 1);
+          } else {
+            const delta = (now.getDay() - Number(config.firstDay) + 7) % 7;
+            start = shifted(now, -delta + ((offset - 1) * count + 1) * 7);
+            end = shifted(start, count * 7);
+          }
+          if (!Number.isSafeInteger(count) || count < 1 || !Number.isFinite(end.getTime()))
+            throw Error('Некорректная длительность периода');
+          const dates = [];
+          for (let d = start; d < end; d = shifted(d, 1)) dates.push(iso(d));
+          return {start, end, dates};
+        }
+        function showReport(people, dates) {
+          const header = table.tHead.insertRow(), footer = table.tFoot.insertRow();
           heading(header, 'ФИО сотрудника', 'col');
-          heading(person, name, 'row');
           heading(footer, 'Итого', 'row');
-          const labels = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
-          let weekSeconds = 0;
-          days.forEach((issues, i) => {
-            if (i >= 5 && !issues.size) return;
-            const [, month, day] = dates[i].split('-');
-            const title = heading(header, labels[i], 'col');
-            const date = document.createElement('small');
-            date.textContent = day + '.' + month;
-            title.append(date);
-            const cell = person.insertCell();
-            let daySeconds = 0;
-            for (const [key, issue] of issues) {
-              const line = document.createElement('div');
-              const link = document.createElement('a');
-              link.href = contextPath() + '/browse/' + encodeURIComponent(key);
-              link.textContent = key;
-              link.title = issue.summary;
-              line.append(link, ' · ' + duration(issue.seconds));
-              cell.append(line);
-              daySeconds += issue.seconds;
-            }
-            if (!issues.size) cell.textContent = '—';
-            footer.insertCell().textContent = duration(daySeconds);
-            weekSeconds += daySeconds;
+          const visible = dates.filter(date => {
+            const weekday = new Date(date+'T12:00:00').getDay();
+            return weekday !== 0 && weekday !== 6 || people.some(p => p.days.has(date));
           });
+          const totals = new Map(visible.map(date => [date,0]));
+          for (const date of visible) {
+            const cell = heading(header, labels[new Date(date+'T12:00:00').getDay()], 'col');
+            const stamp = document.createElement('small');
+            stamp.textContent = date.slice(8)+'.'+date.slice(5,7);
+            cell.append(stamp);
+          }
           heading(header, 'Итого', 'col');
-          person.insertCell().textContent = duration(weekSeconds);
-          footer.insertCell().textContent = duration(weekSeconds);
+          for (const person of people.sort((a,b) => a.name.localeCompare(b.name,'ru'))) {
+            const row = table.tBodies[0].insertRow();
+            heading(row, person.name, 'row');
+            let sum = 0;
+            for (const date of visible) {
+              const cell = row.insertCell();
+              const issues = person.days.get(date);
+              if (!issues) { cell.textContent = '—'; continue; }
+              for (const [key,issue] of issues) {
+                const link = document.createElement('a');
+                link.href = contextPath()+'/browse/'+encodeURIComponent(key);
+                link.textContent = key;
+                link.title = issue.summary;
+                const line = document.createElement('div');
+                line.append(link,' · '+duration(issue.seconds));
+                cell.append(line);
+                sum += issue.seconds;
+                totals.set(date, totals.get(date) + issue.seconds);
+              }
+            }
+            row.insertCell().textContent = duration(sum);
+          }
+          for (const seconds of totals.values()) footer.insertCell().textContent = duration(seconds);
+          footer.insertCell().textContent = duration([...totals.values()].reduce((a,b)=>a+b,0));
           table.hidden = false;
         }
         async function render() {
           const id = ++generation;
           table.hidden = true;
           for (const section of [table.tHead, table.tBodies[0], table.tFoot]) section.replaceChildren();
-          statusLine.textContent = employee ? 'Загрузка…' : 'Введите логин сотрудника.';
+          statusLine.textContent = 'Загрузка…';
+          API.setTitle(config.title || defaults.title);
           API.resize();
-          if (!employee) return;
-          const now = new Date();
-          const monday = shifted(now, offset*7 - (now.getDay()+6)%7);
-          const dates = Array.from({length:7}, (_,i)=>iso(shifted(monday,i)));
-          const days = dates.map(() => new Map());
           try {
-            const user = await api('user',{username:employee});
-            const quoted = JSON.stringify(user.name);
-            const jql = 'worklogAuthor = '+quoted+' AND worklogDate >= "'+iso(shifted(monday,-1))+'" AND worklogDate < "'+iso(shifted(monday,8))+'" ORDER BY key';
-            await pages('search',{jql,fields:'summary'},'issues',id,issue =>
-              pages('issue/'+encodeURIComponent(issue.key)+'/worklog',{},'worklogs',id,log => {
-                const day = dates.indexOf(log.started.slice(0,10));
-                if (day < 0 || !log.author || log.author.key !== user.key) return;
-                const entries = days[day];
-                if (!entries.has(issue.key)) entries.set(issue.key, {summary: issue.fields.summary, seconds: 0});
-                entries.get(issue.key).seconds += log.timeSpentSeconds;
+            const {start,end,dates} = reportDates();
+            const groups = split(config.groups), excluded = split(config.excluded);
+            const projects = split(config.projects), people = new Map(), selected = new Set();
+            const roles = new Map(), memberships = new Map();
+            function person(user) {
+              if (!people.has(user.key)) people.set(user.key,{name:user.displayName || user.name, days:new Map()});
+              return people.get(user.key);
+            }
+            async function userGroups(author) {
+              if (!memberships.has(author.key)) {
+                const user = await api('user',{key:author.key,expand:'groups'});
+                if (!Array.isArray(user.groups?.items) || user.groups.size > user.groups.items.length)
+                  throw Error('Jira не вернула полный список групп для '+author.name);
+                memberships.set(author.key,new Set(user.groups.items.map(g=>g.name)));
+              }
+              return memberships.get(author.key);
+            }
+            const explicit = split(config.employee);
+            const users = [];
+            for (const username of explicit) users.push(await api('user',{username}));
+            if (!users.length && !groups.length && !config.role && !config.filter && !projects.length)
+              users.push(await api('myself'));
+            for (const user of users) {
+              selected.add(user.key);
+              if (excluded.length) {
+                const membership = await userGroups(user);
+                if (excluded.some(g => membership.has(g))) continue;
+              }
+              person(user);
+            }
+            if (config.role && !projects.length) throw Error('Для роли укажите ключ проекта');
+            if (config.role) for (const project of projects) {
+              const base = 'project/'+encodeURIComponent(project)+'/role';
+              const list = await api(base);
+              const roleUrl = list[config.role];
+              if (typeof roleUrl !== 'string') throw Error('В проекте '+project+' нет роли '+config.role);
+              const role = await api(base+'/'+encodeURIComponent(roleUrl.split('/').pop()));
+              roles.set(project.toUpperCase(),{
+                users:new Set(role.actors.filter(a=>a.type==='atlassian-user-role-actor').map(a=>a.name)),
+                groups:role.actors.filter(a=>a.type==='atlassian-group-role-actor').map(a=>a.name)
+              });
+            }
+            const clauses = ['worklogDate >= "'+iso(shifted(start,-1))+'"','worklogDate < "'+iso(shifted(end,1))+'"'];
+            if (projects.length) clauses.push('project in ('+projects.map(v=>JSON.stringify(v)).join(',')+')');
+            if (config.filter) clauses.push('filter = '+JSON.stringify(config.filter));
+            if (users.length && !groups.length && !config.role)
+              clauses.push('worklogAuthor in ('+users.map(u=>JSON.stringify(u.name)).join(',')+')');
+            const anyAuthor = !users.length && !groups.length && !config.role;
+            const dateSet = new Set(dates);
+            await pages('search',{jql:clauses.join(' AND ')+' ORDER BY key',fields:'summary,project'},'issues',id,issue =>
+              pages('issue/'+encodeURIComponent(issue.key)+'/worklog',{},'worklogs',id,async log => {
+                const date = log.started.slice(0,10), author = log.author;
+                if (!author || !dateSet.has(date)) return;
+                const role = roles.get(issue.fields.project?.key.toUpperCase());
+                const direct = anyAuthor || selected.has(author.key) || role?.users.has(author.name);
+                if (!direct && !groups.length && !role?.groups.length) return;
+                const needed = excluded.length || (!direct && (groups.length || role?.groups.length));
+                const membership = needed ? await userGroups(author) : new Set();
+                if (excluded.some(g=>membership.has(g))) return;
+                if (!direct && !groups.some(g=>membership.has(g)) && !role?.groups.some(g=>membership.has(g))) return;
+                const days = person(author).days;
+                if (!days.has(date)) days.set(date,new Map());
+                const issues = days.get(date);
+                if (!issues.has(issue.key)) issues.set(issue.key,{summary:issue.fields.summary,seconds:0});
+                issues.get(issue.key).seconds += log.timeSpentSeconds;
               }));
             if (id !== generation) return;
-            statusLine.textContent = dates[0]+' — '+dates[6];
-            showWeek(user.displayName, dates, days);
+            statusLine.textContent = dates[0]+' — '+dates[dates.length-1]+(people.size?'':' · Нет списаний');
+            showReport([...people.values()],dates);
           } catch (error) {
             if (id === generation) statusLine.textContent = 'Не удалось получить списания. '+error.message;
           }
           API.resize();
         }
-        root.querySelector('form').onsubmit = event => {
+        form.onsubmit = event => {
           event.preventDefault();
-          employee = login.value.trim();
-          if (API.isEditable()) API.savePreferences({employee, isConfigured: true});
+          if (!API.isEditable()) return;
+          const values = Object.fromEntries(new FormData(form));
+          for (const key of Object.keys(config)) config[key] = values[key].trim();
+          offset = 0;
+          API.savePreferences({...config,isConfigured:true});
+          details.open = false;
           render();
         };
         root.querySelector('.wt-prev').onclick = ()=>{offset--;render()};
@@ -139,6 +282,10 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
         render();
     };
 
-    WeeklyTimesheet.prototype.renderEdit = WeeklyTimesheet.prototype.render;
+    WeeklyTimesheet.prototype.renderEdit = function (context, preferences) {
+        this.editing = true;
+        this.render(context, preferences);
+        this.editing = false;
+    };
     return WeeklyTimesheet;
 });
