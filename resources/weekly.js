@@ -8,7 +8,14 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
         const root = context.jquery ? context[0] : context;
         if (this.disposeReport) this.disposeReport();
         let disposed = false;
-        root.innerHTML = `<details class="wt-settings"><summary>Настройки отчёта</summary>
+        root.innerHTML = `<div class="wt-top"><div class="wt-help">
+<button type="button" class="wt-help-button" aria-label="Как формируется отчёт">?</button>
+<div class="wt-help-text" role="tooltip" hidden>
+<strong>Как формируется отчёт</strong>
+<p><b>Кто.</b> Достаточно одного совпадения: указан логин, сотрудник входит в выбранную группу или имеет выбранную роль в проекте задачи. Исключённая группа имеет приоритет.</p>
+<p><b>Какие задачи.</b> Учитываются списания за выбранный период. Если заданы проекты и сохранённый фильтр, задача должна входить в один из этих проектов и подходить под фильтр.</p>
+<p><b>Пример.</b> Логин <code>ivanov</code>, группа <code>QA</code>, проект <code>DEV</code> и фильтр <code>123</code> покажут часы Иванова и участников QA по задачам DEV из фильтра 123.</p>
+</div></div><details class="wt-settings"><summary>Настройки отчёта</summary>
 <form class="wt-form">
 <label>Заголовок <input name="title"></label>
 <label>Количество периодов <input name="count" type="number" min="1" step="1" required></label>
@@ -20,13 +27,24 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
 <label>Проекты <input name="projects" placeholder="Ключи через запятую"></label>
 <label>Проектная роль <input name="role" placeholder="Название роли в выбранных проектах"></label>
 <label>Сохранённый фильтр <input name="filter" placeholder="ID или название"></label>
-<button>Сохранить</button></form></details>
+<button>Сохранить</button></form></details></div>
 <nav><button class="wt-prev" aria-label="Предыдущий период">←</button><button class="wt-today">Текущий период</button><button class="wt-next" aria-label="Следующий период">→</button></nav>
 <p class="wt-status" role="status"></p><div class="wt-scroll"><table class="wt-report" aria-label="Списания по дням" hidden><thead></thead><tbody></tbody><tfoot></tfoot></table></div>`;
         const details = root.querySelector('details');
         const form = root.querySelector('form');
         const statusLine = root.querySelector('.wt-status');
         const table = root.querySelector('.wt-report');
+        const help = root.querySelector('.wt-help');
+        const helpButton = help.querySelector('button');
+        const tooltip = help.querySelector('[role="tooltip"]');
+        tooltip.id = 'wt-help-'+API.getGadgetId();
+        helpButton.setAttribute('aria-describedby',tooltip.id);
+        help.onmouseenter = helpButton.onfocus = () => { tooltip.hidden = false; };
+        help.onmouseleave = helpButton.onblur = () => { tooltip.hidden = true; };
+        helpButton.onclick = () => { tooltip.hidden = false; };
+        helpButton.onkeydown = event => {
+          if (event.key === 'Escape') tooltip.hidden = true;
+        };
         const labels = ['Вс','Пн','Вт','Ср','Чт','Пт','Сб'];
         labels.forEach((text, i) => form.elements.firstDay.add(new Option(text, i)));
         const defaults = {title:'Списания за неделю', count:'1', unit:'week', firstDay:'1',
@@ -248,6 +266,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           };
         }
         function showReport(people, dates) {
+          for (const section of [table.tHead, table.tBodies[0], table.tFoot]) section.replaceChildren();
           const header = table.tHead.insertRow(), footer = table.tFoot.insertRow();
           heading(header, 'ФИО сотрудника', 'col');
           heading(footer, 'Итого', 'row');
@@ -280,6 +299,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           }
           for (const seconds of totals.values()) footer.insertCell().textContent = duration(seconds);
           footer.insertCell().textContent = duration([...totals.values()].reduce((a,b)=>a+b,0));
+          displayedPeriod = dates[0]+' — '+dates[dates.length-1];
           table.hidden = false;
         }
         // Keep completed results local to this gadget and this viewer's page.
@@ -291,6 +311,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           reports.clear();
           cacheExpires = Date.now() + 60000;
         }
+        let displayedPeriod = '';
         let controller;
         this.disposeReport = () => {
           disposed = true;
@@ -319,11 +340,8 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           }
           const id = ++generation;
           closeBreakdown();
-          table.hidden = true;
-          for (const section of [table.tHead, table.tBodies[0], table.tFoot]) section.replaceChildren();
-          statusLine.textContent = 'Загрузка…';
-          API.setTitle(config.title || defaults.title);
-          requestResize();
+          viewport.setAttribute('aria-busy','true');
+          if (table.hidden) statusLine.textContent = 'Загрузка…';
           try {
             const {start,end,dates} = reportDates();
             const period = dates[0]+'/'+dates[dates.length-1];
@@ -334,6 +352,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
               requestResize();
               return;
             }
+            if (!table.hidden) statusLine.textContent = displayedPeriod+' · Обновление…';
             const groups = split(config.groups), excluded = split(config.excluded);
             const projects = split(config.projects), people = new Map(), selected = new Set();
             const roles = new Map(), memberships = new Map();
@@ -417,7 +436,12 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
             if (reports.size >= 3) reports.delete(reports.keys().next().value);
             reports.set(period,{people:rows,status:statusLine.textContent});
           } catch (error) {
-            if (id === generation) statusLine.textContent = 'Не удалось получить списания. '+error.message;
+            if (id === generation) {
+              table.hidden = true;
+              statusLine.textContent = 'Не удалось получить списания. '+error.message;
+            }
+          } finally {
+            if (id === generation) viewport.setAttribute('aria-busy','false');
           }
           requestResize();
         }
@@ -428,10 +452,12 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           for (const key of Object.keys(config)) config[key] = values[key].trim();
           resetCache();
           offset = 0;
+          API.setTitle(config.title || defaults.title);
           API.savePreferences({...config,isConfigured:true});
           details.open = false;
           render();
         };
+        API.setTitle(config.title || defaults.title);
         root.querySelector('.wt-prev').onclick = ()=>{offset--;render()};
         root.querySelector('.wt-next').onclick = ()=>{offset++;render()};
         root.querySelector('.wt-today').onclick = ()=>{offset=0;render()};

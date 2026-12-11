@@ -1,4 +1,4 @@
-.wt-scroll { max-width: 100%; max-height: 420px; overflow: auto; }
+.wt-scroll { max-width: 100%; height: 420px; overflow: auto; }
 .wt-report thead th { position: sticky; top: 0; background: #f4f5f7; }
 .wt-report { border-collapse: collapse; width: 100%; color: #172b4d; font-size: 13px; }
 .wt-report th, .wt-report td { padding: 6px 8px; border: 1px solid #dfe1e6; text-align: left; vertical-align: top; }
@@ -21,3 +21,18 @@
 .wt-breakdown { position: fixed; z-index: 3000; box-sizing: border-box; max-width: 95vw; max-height: 45vh; overflow: auto; padding: 6px 30px 6px 10px; background: white; color: #172b4d; border: 1px solid #b3bac5; border-radius: 4px; box-shadow: 0 2px 6px #091e4240; font-size: 13px; line-height: 1.65; }
 .wt-breakdown div { white-space: nowrap; }
 .wt-dismiss { position: absolute; top: 3px; right: 7px; font-size: 18px; }
+
+.wt-top { position: relative; min-height: 24px; }
+.wt-settings summary { padding-right: 28px; }
+.wt-help { position: absolute; right: 0; top: 0; z-index: 4; }
+.wt-help-button { width: 22px; height: 22px; border: 1px solid #8993a4; border-radius: 50%; background: white; color: #0747a6; font-weight: bold; cursor: help; }
+.wt-help-text { position: absolute; right: 0; top: 100%; width: 320px; max-width: 80vw; padding: 12px; box-sizing: border-box; background: white; color: #172b4d; border: 1px solid #dfe1e6; border-radius: 6px; box-shadow: 0 4px 16px #091e4233; font-size: 13px; line-height: 1.45; }
+.wt-help-text p { margin: 8px 0 0; }
+.wt-top { container-type: inline-size; }
+@supports (width: 1cqw) { .wt-help-text { max-width: 100cqw; } }
+.wt-top { z-index: 3; }
+.wt-scroll { transition: opacity 140ms ease; }
+.wt-scroll[aria-busy="true"] { opacity: .7; }
+@media (prefers-reduced-motion: reduce) { .wt-scroll { transition: none; } }
+
+.wt-status { white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
