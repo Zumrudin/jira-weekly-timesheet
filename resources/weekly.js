@@ -29,7 +29,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
 <label>Сохранённый фильтр <input name="filter" placeholder="ID или название"></label>
 <button>Сохранить</button></form></details></div>
 <nav><button class="wt-prev" aria-label="Предыдущий период">←</button><button class="wt-today">Текущий период</button><button class="wt-next" aria-label="Следующий период">→</button></nav>
-<p class="wt-status" role="status"></p><div class="wt-scroll"><table class="wt-report" aria-label="Списания по дням" hidden><thead></thead><tbody></tbody><tfoot></tfoot></table></div>`;
+<p class="wt-status" role="status"></p><div class="wt-stage"><div class="wt-scroll"><table class="wt-report" aria-label="Списания по дням" hidden><thead></thead><tbody></tbody><tfoot></tfoot></table></div><div class="wt-loader" role="status"><span class="wt-loader-message"></span></div></div>`;
         const details = root.querySelector('details');
         const form = root.querySelector('form');
         const statusLine = root.querySelector('.wt-status');
@@ -65,6 +65,14 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           });
         }
         const viewport = root.querySelector('.wt-scroll');
+        const stage = root.querySelector('.wt-stage');
+        const loader = stage.querySelector('.wt-loader');
+        const message = loader.querySelector('.wt-loader-message');
+        function loading(text) {
+          loader.hidden = false;
+          message.textContent = text;
+          viewport.setAttribute('aria-busy','true');
+        }
         const observer = window.ResizeObserver && new ResizeObserver(requestResize);
         if (observer) {
           for (const element of [details, statusLine, viewport]) observer.observe(element);
@@ -267,6 +275,11 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           };
         }
         function showReport(people, dates) {
+          stage.classList.toggle('wt-compact',people.length === 0);
+          if (!people.length) {
+            table.hidden = true;
+            return;
+          }
           for (const section of [table.tHead, table.tBodies[0], table.tFoot]) section.replaceChildren();
           const header = table.tHead.insertRow(), footer = table.tFoot.insertRow();
           heading(header, 'ФИО сотрудника', 'col');
@@ -351,9 +364,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           }
           const id = ++generation;
           closeBreakdown();
-          viewport.setAttribute('aria-busy','true');
-          statusLine.classList.add('wt-loading');
-          if (table.hidden) statusLine.textContent = 'Собираю для вас актуальные данные…';
+          loading('Собираю для вас актуальные данные…');
           try {
             const {start,end,dates} = reportDates();
             const period = dates[0]+'/'+dates[dates.length-1];
@@ -441,8 +452,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
                 issues.get(issue.key).seconds += log.timeSpentSeconds;
               }), (processed,total) => {
                 if (total > 1000) {
-                  const prefix = table.hidden ? '' : displayedPeriod+' · Обновление. ';
-                  statusLine.textContent = prefix+'Спешу изо всех сил! Задач в выборке: '+total+
+                  message.textContent = 'Спешу изо всех сил! Задач в выборке: '+total+
                     '. Проверено: '+processed+'.';
                 }
               });
@@ -456,12 +466,13 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           } catch (error) {
             if (id === generation) {
               table.hidden = true;
+              stage.classList.add('wt-compact');
               statusLine.textContent = 'Не удалось получить списания. '+error.message;
             }
           } finally {
             if (id === generation) {
               viewport.setAttribute('aria-busy','false');
-              statusLine.classList.remove('wt-loading');
+              loader.hidden = true;
             }
           }
           requestResize();
@@ -482,9 +493,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
         root.querySelector('.wt-prev').onclick = ()=>{offset--;render()};
         root.querySelector('.wt-next').onclick = ()=>{offset++;render()};
         root.querySelector('.wt-today').onclick = ()=>{offset=0;render()};
-        statusLine.classList.add('wt-loading');
-        statusLine.textContent = 'Готовлю отчёт. Жду загрузки страницы…';
-        viewport.setAttribute('aria-busy','true');
+        loading('Готовлю отчёт. Жду загрузки страницы…');
         if (document.readyState === 'complete') scheduleStart();
         else window.addEventListener('load',scheduleStart,{once:true});
     };
