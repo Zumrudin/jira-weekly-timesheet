@@ -36,3 +36,7 @@
 @media (prefers-reduced-motion: reduce) { .wt-scroll { transition: none; } }
 
 .wt-status { white-space: nowrap; overflow-x: auto; scrollbar-width: none; }
+
+.wt-loading::before { content: ''; display: inline-block; width: .85em; height: .85em; margin-right: .55em; vertical-align: -.1em; border: 2px solid #dfe1e6; border-top-color: #0052cc; border-radius: 50%; animation: wt-spin .9s linear infinite; }
+@keyframes wt-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .wt-loading::before { animation: none; } }

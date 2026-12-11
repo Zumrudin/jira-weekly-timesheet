@@ -140,12 +140,13 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
             return Object.keys(roles).map(name=>[name,name]);
           });
         }
-        async function pages(path, params, field, id, signal, consume) {
+        async function pages(path, params, field, id, signal, consume, onPage) {
           let index = 0;
           while (id === generation) {
             const page = await api(path, {...params, startAt:index, maxResults:100},signal);
             if (id !== generation) return;
             if (page.startAt !== index || !Array.isArray(page[field])) throw Error('Не удалось прочитать страницу Jira');
+            if (onPage) onPage(index, page.total);
             for (const item of page[field]) {
               if (id !== generation) return;
               await consume(item);
@@ -313,7 +314,17 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
         }
         let displayedPeriod = '';
         let controller;
+        let ready = false;
+        let startTimer;
+        function scheduleStart() {
+          startTimer = window.setTimeout(() => {
+            ready = true;
+            render();
+          }, 0);
+        }
         this.disposeReport = () => {
+          window.removeEventListener('load', scheduleStart);
+          window.clearTimeout(startTimer);
           disposed = true;
           generation++;
           controller?.abort();
@@ -322,7 +333,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           closeBreakdown();
         };
         async function render() {
-          if (disposed) return;
+          if (disposed || !ready) return;
           controller?.abort();
           controller = new AbortController();
           const signal = controller.signal;
@@ -341,7 +352,8 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           const id = ++generation;
           closeBreakdown();
           viewport.setAttribute('aria-busy','true');
-          if (table.hidden) statusLine.textContent = 'Загрузка…';
+          statusLine.classList.add('wt-loading');
+          if (table.hidden) statusLine.textContent = 'Собираю для вас актуальные данные…';
           try {
             const {start,end,dates} = reportDates();
             const period = dates[0]+'/'+dates[dates.length-1];
@@ -427,7 +439,13 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
                 const issues = days.get(date);
                 if (!issues.has(issue.key)) issues.set(issue.key,{summary:issue.fields.summary,seconds:0});
                 issues.get(issue.key).seconds += log.timeSpentSeconds;
-              }));
+              }), (processed,total) => {
+                if (total > 1000) {
+                  const prefix = table.hidden ? '' : displayedPeriod+' · Обновление. ';
+                  statusLine.textContent = prefix+'Спешу изо всех сил! Задач в выборке: '+total+
+                    '. Проверено: '+processed+'.';
+                }
+              });
             if (id !== generation) return;
             statusLine.textContent = dates[0]+' — '+dates[dates.length-1]+(people.size?'':' · Нет списаний')
               +(missing.length?' · Не найдены пользователи: '+missing.join(', '):'');
@@ -441,7 +459,10 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
               statusLine.textContent = 'Не удалось получить списания. '+error.message;
             }
           } finally {
-            if (id === generation) viewport.setAttribute('aria-busy','false');
+            if (id === generation) {
+              viewport.setAttribute('aria-busy','false');
+              statusLine.classList.remove('wt-loading');
+            }
           }
           requestResize();
         }
@@ -461,7 +482,11 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
         root.querySelector('.wt-prev').onclick = ()=>{offset--;render()};
         root.querySelector('.wt-next').onclick = ()=>{offset++;render()};
         root.querySelector('.wt-today').onclick = ()=>{offset=0;render()};
-        render();
+        statusLine.classList.add('wt-loading');
+        statusLine.textContent = 'Готовлю отчёт. Жду загрузки страницы…';
+        viewport.setAttribute('aria-busy','true');
+        if (document.readyState === 'complete') scheduleStart();
+        else window.addEventListener('load',scheduleStart,{once:true});
     };
 
     WeeklyTimesheet.prototype.renderEdit = function (context, preferences) {
