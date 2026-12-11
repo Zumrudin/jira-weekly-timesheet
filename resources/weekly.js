@@ -6,6 +6,8 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
     WeeklyTimesheet.prototype.render = function (context, preferences = {}) {
         const API = this.API;
         const root = context.jquery ? context[0] : context;
+        if (this.disposeReport) this.disposeReport();
+        let disposed = false;
         root.innerHTML = `<details class="wt-settings"><summary>Настройки отчёта</summary>
 <form class="wt-form">
 <label>Заголовок <input name="title"></label>
@@ -36,7 +38,20 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
         }
         details.hidden = !API.isEditable();
         details.open = API.isEditable() && (!preferences.isConfigured || this.editing);
-        details.ontoggle = () => API.resize();
+        let resizeFrame;
+        function requestResize() {
+          if (disposed || resizeFrame) return;
+          resizeFrame = window.requestAnimationFrame(() => {
+            resizeFrame = null;
+            if (!disposed && root.isConnected) API.resize();
+          });
+        }
+        const viewport = root.querySelector('.wt-scroll');
+        const observer = window.ResizeObserver && new ResizeObserver(requestResize);
+        if (observer) {
+          for (const element of [details, statusLine, viewport]) observer.observe(element);
+        }
+        details.ontoggle = requestResize;
         let offset = 0, generation = 0;
         const split = value => [...new Set(value.split(',').map(s => s.trim()).filter(Boolean))];
         function shifted(day, count) {
@@ -47,11 +62,23 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
         function iso(day) {
           return [day.getFullYear(), String(day.getMonth()+1).padStart(2,'0'), String(day.getDate()).padStart(2,'0')].join('-');
         }
-        async function api(path, params = {}) {
+        async function api(path, params = {}, signal) {
           const url = new URL(contextPath() + '/rest/api/2/' + path, window.location.origin);
-          url.search = new URLSearchParams(params);
-          const response = await fetch(url, {credentials:'same-origin', headers:{Accept:'application/json'}});
-          if (!response.ok) throw Error('Jira вернула HTTP ' + response.status);
+          const options = {credentials:'same-origin', headers:{Accept:'application/json'}, signal};
+          const query = new URLSearchParams(params);
+          if (path === 'search' && query.toString().length > 1500) {
+            options.method = 'POST';
+            options.headers['Content-Type'] = 'application/json';
+            options.body = JSON.stringify({...params, fields:params.fields.split(',')});
+          } else {
+            url.search = query;
+          }
+          const response = await fetch(url,options);
+          if (!response.ok) {
+            const error = new Error('Jira вернула HTTP ' + response.status);
+            error.status = response.status;
+            throw error;
+          }
           return response.json();
         }
         function suggestions(field, multiple, lookup) {
@@ -95,10 +122,10 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
             return Object.keys(roles).map(name=>[name,name]);
           });
         }
-        async function pages(path, params, field, id, consume) {
+        async function pages(path, params, field, id, signal, consume) {
           let index = 0;
           while (id === generation) {
-            const page = await api(path, {...params, startAt:index, maxResults:100});
+            const page = await api(path, {...params, startAt:index, maxResults:100},signal);
             if (id !== generation) return;
             if (page.startAt !== index || !Array.isArray(page[field])) throw Error('Не удалось прочитать страницу Jira');
             for (const item of page[field]) {
@@ -255,14 +282,28 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           footer.insertCell().textContent = duration([...totals.values()].reduce((a,b)=>a+b,0));
           table.hidden = false;
         }
+        let controller;
+        this.disposeReport = () => {
+          disposed = true;
+          generation++;
+          controller?.abort();
+          observer?.disconnect();
+          if (resizeFrame) window.cancelAnimationFrame(resizeFrame);
+          closeBreakdown();
+        };
         async function render() {
+          if (disposed) return;
+          controller?.abort();
+          controller = new AbortController();
+          const signal = controller.signal;
+          const read = (path,params) => api(path,params,signal);
           const id = ++generation;
           closeBreakdown();
           table.hidden = true;
           for (const section of [table.tHead, table.tBodies[0], table.tFoot]) section.replaceChildren();
           statusLine.textContent = 'Загрузка…';
           API.setTitle(config.title || defaults.title);
-          API.resize();
+          requestResize();
           try {
             const {start,end,dates} = reportDates();
             const groups = split(config.groups), excluded = split(config.excluded);
@@ -274,7 +315,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
             }
             async function userGroups(author) {
               if (!memberships.has(author.key)) {
-                const user = await api('user',{key:author.key,expand:'groups'});
+                const user = await read('user',{key:author.key,expand:'groups'});
                 if (!Array.isArray(user.groups?.items) || user.groups.size > user.groups.items.length)
                   throw Error('Jira не вернула полный список групп для '+author.name);
                 memberships.set(author.key,new Set(user.groups.items.map(g=>g.name)));
@@ -283,9 +324,19 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
             }
             const explicit = split(config.employee);
             const users = [];
-            for (const username of explicit) users.push(await api('user',{username}));
+            const missing = [];
+            for (const username of explicit) {
+              try {
+                users.push(await read('user',{username}));
+              } catch (error) {
+                if (error.status !== 404) throw error;
+                missing.push(username);
+              }
+            }
+            if (explicit.length && !users.length && !groups.length && !config.role)
+              throw Error('Не найдены пользователи: '+missing.join(', '));
             if (!users.length && !groups.length && !config.role && !config.filter && !projects.length)
-              users.push(await api('myself'));
+              users.push(await read('myself'));
             for (const user of users) {
               selected.add(user.key);
               if (excluded.length) {
@@ -297,10 +348,10 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
             if (config.role && !projects.length) throw Error('Для роли укажите ключ проекта');
             if (config.role) for (const project of projects) {
               const base = 'project/'+encodeURIComponent(project)+'/role';
-              const list = await api(base);
+              const list = await read(base);
               const roleUrl = list[config.role];
               if (typeof roleUrl !== 'string') throw Error('В проекте '+project+' нет роли '+config.role);
-              const role = await api(base+'/'+encodeURIComponent(roleUrl.split('/').pop()));
+              const role = await read(base+'/'+encodeURIComponent(roleUrl.split('/').pop()));
               roles.set(project.toUpperCase(),{
                 users:new Set(role.actors.filter(a=>a.type==='atlassian-user-role-actor').map(a=>a.name)),
                 groups:role.actors.filter(a=>a.type==='atlassian-group-role-actor').map(a=>a.name)
@@ -313,8 +364,8 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
               clauses.push('worklogAuthor in ('+users.map(u=>JSON.stringify(u.name)).join(',')+')');
             const anyAuthor = !users.length && !groups.length && !config.role;
             const dateSet = new Set(dates);
-            await pages('search',{jql:clauses.join(' AND ')+' ORDER BY key',fields:'summary,project'},'issues',id,issue =>
-              pages('issue/'+encodeURIComponent(issue.key)+'/worklog',{},'worklogs',id,async log => {
+            await pages('search',{jql:clauses.join(' AND ')+' ORDER BY key',fields:'summary,project'},'issues',id,signal,issue =>
+              pages('issue/'+encodeURIComponent(issue.key)+'/worklog',{},'worklogs',id,signal,async log => {
                 const date = log.started.slice(0,10), author = log.author;
                 if (!author || !dateSet.has(date)) return;
                 const role = roles.get(issue.fields.project?.key.toUpperCase());
@@ -331,12 +382,13 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
                 issues.get(issue.key).seconds += log.timeSpentSeconds;
               }));
             if (id !== generation) return;
-            statusLine.textContent = dates[0]+' — '+dates[dates.length-1]+(people.size?'':' · Нет списаний');
+            statusLine.textContent = dates[0]+' — '+dates[dates.length-1]+(people.size?'':' · Нет списаний')
+              +(missing.length?' · Не найдены пользователи: '+missing.join(', '):'');
             showReport([...people.values()],dates);
           } catch (error) {
             if (id === generation) statusLine.textContent = 'Не удалось получить списания. '+error.message;
           }
-          API.resize();
+          requestResize();
         }
         form.onsubmit = event => {
           event.preventDefault();
