@@ -282,6 +282,15 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           footer.insertCell().textContent = duration([...totals.values()].reduce((a,b)=>a+b,0));
           table.hidden = false;
         }
+        // Keep completed results local to this gadget and this viewer's page.
+        const directory = new Map();
+        const reports = new Map();
+        let cacheExpires = 0;
+        function resetCache() {
+          directory.clear();
+          reports.clear();
+          cacheExpires = Date.now() + 60000;
+        }
         let controller;
         this.disposeReport = () => {
           disposed = true;
@@ -296,7 +305,18 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           controller?.abort();
           controller = new AbortController();
           const signal = controller.signal;
-          const read = (path,params) => api(path,params,signal);
+          if (Date.now() >= cacheExpires) resetCache();
+          async function read(path, params) {
+            if (signal.aborted) throw new DOMException('Aborted','AbortError');
+            const key = JSON.stringify([path,params]);
+            if (directory.has(key)) return directory.get(key);
+            const value = await api(path,params,signal);
+            if (!signal.aborted) {
+              if (directory.size >= 2000) directory.delete(directory.keys().next().value);
+              directory.set(key,value);
+            }
+            return value;
+          }
           const id = ++generation;
           closeBreakdown();
           table.hidden = true;
@@ -306,6 +326,14 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           requestResize();
           try {
             const {start,end,dates} = reportDates();
+            const period = dates[0]+'/'+dates[dates.length-1];
+            const previous = reports.get(period);
+            if (previous) {
+              statusLine.textContent = previous.status;
+              showReport(previous.people, dates);
+              requestResize();
+              return;
+            }
             const groups = split(config.groups), excluded = split(config.excluded);
             const projects = split(config.projects), people = new Map(), selected = new Set();
             const roles = new Map(), memberships = new Map();
@@ -384,7 +412,10 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
             if (id !== generation) return;
             statusLine.textContent = dates[0]+' — '+dates[dates.length-1]+(people.size?'':' · Нет списаний')
               +(missing.length?' · Не найдены пользователи: '+missing.join(', '):'');
-            showReport([...people.values()],dates);
+            const rows = [...people.values()];
+            showReport(rows,dates);
+            if (reports.size >= 3) reports.delete(reports.keys().next().value);
+            reports.set(period,{people:rows,status:statusLine.textContent});
           } catch (error) {
             if (id === generation) statusLine.textContent = 'Не удалось получить списания. '+error.message;
           }
@@ -395,6 +426,7 @@ define('weekly-timesheet/item', ['wrm/context-path'], function (contextPath) {
           if (!API.isEditable()) return;
           const values = Object.fromEntries(new FormData(form));
           for (const key of Object.keys(config)) config[key] = values[key].trim();
+          resetCache();
           offset = 0;
           API.savePreferences({...config,isConfigured:true});
           details.open = false;
